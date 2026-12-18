@@ -169,6 +169,26 @@ limits Sonarr activity to those reads and reports counts. Compare the result
 with the reviewed library before releasing the lock. Wait for scan
 health after releasing it, since that check needs a completed pass.
 
+For a managed instance with one enrolled Sonarr series, configure
+`STREAM_HARVESTARR_MANAGED_SCOPE` with a JSON object that contains
+`series_id` and `series_path_sha256`. The ID is the numeric Sonarr
+record ID. The digest is SHA-256 over the exact UTF-8 series path,
+without a trailing newline. Keep the approved volume mapping and
+the `/sonarr_root` prefix. For example, construct the setting from
+reviewed values in a shell.
+
+```sh
+path_digest="$(printf '%s' "$REVIEWED_SONARR_PATH" | sha256sum | cut -d ' ' -f 1)"
+export STREAM_HARVESTARR_MANAGED_SCOPE="$(printf '{"series_id":%s,"series_path_sha256":"%s"}' \
+  "$REVIEWED_SONARR_ID" "$path_digest")"
+```
+
+Every managed scan validates the single monitored catalog match before
+fetching episodes or starting download work. A missing, duplicate or
+changed identity leaves readiness degraded. The dependency probe and
+scheduler receipt expose `managed_scope_verified` for the managed
+worker. Keep the scope setting absent for the usual multi-series mode.
+
 ### Docker volumes
 
 | Parameter | Function |

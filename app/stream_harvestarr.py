@@ -17,7 +17,7 @@ import requests
 import schedule
 import yaml
 import yt_dlp
-from pathutils import DEFAULT_ROOT_FOLDER, normalize_root_folder
+from pathutils import DEFAULT_ROOT_FOLDER, managed_series_matches, normalize_root_folder
 from playlists import PlaylistCache, entry_url, is_single_video, video_search_url
 from scheduler_health import ScanEvidence, SchedulerState
 from utils import (
@@ -48,6 +48,7 @@ date_format = '%Y-%m-%dT%H:%M:%SZ'
 
 CONFIGFILE = os.environ['CONFIGPATH']
 CONFIGPATH = CONFIGFILE.replace('config.yml', '')
+MANAGED_SCOPE = "STREAM_HARVESTARR_MANAGED_SCOPE"
 SCANINTERVAL = 60
 SONARR_TIMEOUT = (10, 60)
 
@@ -1178,6 +1179,9 @@ class StreamHarvester:
 
 def main(playlist_cache=None, job=None, debug=False, evidence=None, require_sonarr_naming=False):
     """Run one scan of the configured series."""
+    managed_scope = os.environ.get(MANAGED_SCOPE)
+    if evidence is not None and managed_scope is not None:
+        evidence.managed_scope_verified = False
     try:
         client = StreamHarvester(playlist_cache, debug=debug)
     except (SystemExit, KeyError, TypeError, ValueError, OSError, yaml.YAMLError) as error:
@@ -1202,9 +1206,15 @@ def main(playlist_cache=None, job=None, debug=False, evidence=None, require_sona
         evidence.interval_seconds = int(SCANINTERVAL) * 60
     try:
         series = client.filterseries()
+        scope_verified = (managed_series_matches(managed_scope, series, client.root_folder)
+                          if managed_scope is not None else None)
         if evidence is not None:
             evidence.matched_series = len(series)
-        if require_sonarr_naming and not client.sonarr_naming_ready:
+            evidence.managed_scope_verified = scope_verified
+        if scope_verified is False:
+            logger.warning("Managed Sonarr series scope did not match; holding downloads")
+            return False
+        if (require_sonarr_naming or scope_verified is True) and not client.sonarr_naming_ready:
             logger.warning('Sonarr naming check failed; holding downloads')
             return False
         client.start_scan(series)
@@ -1242,21 +1252,30 @@ def main(playlist_cache=None, job=None, debug=False, evidence=None, require_sona
 
 def check_dependencies(playlist_cache, debug):
     evidence = ScanEvidence()
+    managed = os.environ.get(MANAGED_SCOPE)
+    if managed is not None:
+        evidence.managed_scope_verified = False
     try:
         client = StreamHarvester(playlist_cache, debug=debug)
         evidence.interval_seconds = client.scan_interval * 60
         series = client.filterseries()
         evidence.matched_series = len(series)
-        evidence.wanted_episodes = len(client.getseriesepisodes(series))
-        evidence.sonarr_verified = client.sonarr_naming_ready
+        if managed is not None:
+            evidence.managed_scope_verified = managed_series_matches(managed, series, client.root_folder)
+        if evidence.managed_scope_verified is not False:
+            evidence.wanted_episodes = len(client.getseriesepisodes(series))
+            evidence.sonarr_verified = client.sonarr_naming_ready
     except (Exception, SystemExit):
         logger.warning('Read-only Sonarr check failed')
-    print(json.dumps({
+    result = {
         'sonarr_verified': evidence.sonarr_verified,
         'matched_series': evidence.matched_series,
         'wanted_episodes': evidence.wanted_episodes,
         'interval_seconds': evidence.interval_seconds,
-    }))
+    }
+    if managed is not None:
+        result['managed_scope_verified'] = evidence.managed_scope_verified
+    print(json.dumps(result))
     return int(not evidence.sonarr_verified)
 
 

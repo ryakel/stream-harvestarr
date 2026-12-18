@@ -41,6 +41,7 @@ def scan_lock(path):
 class ScanEvidence:
     interval_seconds: int | None = None
     sonarr_verified: bool = False
+    managed_scope_verified: bool | None = None
     matched_series: int | None = None
     wanted_episodes: int | None = None
     download_failures: int = 0
