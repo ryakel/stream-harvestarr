@@ -50,6 +50,27 @@ class SchedulerHealthTest(unittest.TestCase):
         self.assertFalse(failed["sonarr_verified"])
         self.assertEqual(failed["last_completed_scan"], completed["last_completed_scan"])
 
+    def test_last_successful_scope_evidence_stays_available_during_later_scan(self):
+        state = health.SchedulerState(self.path)
+
+        def managed(cache, *, evidence, require_sonarr_naming):
+            evidence.managed_scope_verified = True
+            return idle(cache, evidence=evidence, require_sonarr_naming=require_sonarr_naming)
+
+        def refused(_cache, *, evidence, require_sonarr_naming):
+            active = health.read_status(self.path)
+            self.assertIsNone(active["managed_scope_verified"])
+            self.assertIs(active["last_completed_managed_scope_verified"], True)
+            evidence.managed_scope_verified = False
+            return False
+
+        state.run(managed, None)
+        state.run(refused, None)
+        degraded = health.read_status(self.path)
+        self.assertEqual(degraded["phase"], "degraded")
+        self.assertIs(degraded["managed_scope_verified"], False)
+        self.assertIs(degraded["last_completed_managed_scope_verified"], True)
+
     def test_exception_finishes_evidence_without_claiming_success(self):
         state = health.SchedulerState(self.path)
 

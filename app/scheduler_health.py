@@ -57,6 +57,7 @@ class SchedulerState:
         self.completed = None
         self.completed_interval = None
         self.completed_matches = None
+        self.completed_managed_scope = None
 
     def record(self, phase, scan_started, scan_finished, evidence):
         payload = {
@@ -68,6 +69,7 @@ class SchedulerState:
             "last_completed_scan": self.completed,
             "last_completed_interval_seconds": self.completed_interval,
             "last_completed_matches": self.completed_matches,
+            "last_completed_managed_scope_verified": self.completed_managed_scope,
             **asdict(evidence),
         }
         with NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False) as stream:
@@ -103,6 +105,7 @@ class SchedulerState:
                     self.completed = finished
                     self.completed_interval = evidence.interval_seconds
                     self.completed_matches = evidence.matched_series
+                    self.completed_managed_scope = evidence.managed_scope_verified
                 self.record("idle" if healthy else "degraded", started, finished, evidence)
 
 
@@ -114,7 +117,8 @@ def read_status(path=STATUS):
         raise ValueError("Scheduler status belongs to an unavailable process")
     return {key: saved[key] for key in (
         "phase", "scan_started_at", "scan_finished_at", "last_completed_scan",
-        "last_completed_interval_seconds", "last_completed_matches", *asdict(ScanEvidence()),
+        "last_completed_interval_seconds", "last_completed_matches",
+        "last_completed_managed_scope_verified", *asdict(ScanEvidence()),
     )}
 
 
