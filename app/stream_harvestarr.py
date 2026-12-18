@@ -10,6 +10,7 @@ import urllib.parse
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import requests
 import schedule
@@ -17,6 +18,7 @@ import yaml
 import yt_dlp
 from pathutils import DEFAULT_ROOT_FOLDER, normalize_root_folder
 from playlists import PlaylistCache, entry_url, is_single_video, video_search_url
+from scheduler_health import SchedulerState
 from utils import (
     YoutubeDLLogger,
     checkconfig,
@@ -1183,7 +1185,7 @@ def main(playlist_cache=None, job=None, debug=False):
             type(error).__name__,
             detail,
         )
-        return
+        return False
     if job is not None:
         job.interval = int(SCANINTERVAL)
     try:
@@ -1201,7 +1203,7 @@ def main(playlist_cache=None, job=None, debug=False):
             'Skipping scheduled scan because Sonarr request failed: %s',
             redact_sensitive(str(error)),
         )
-        return
+        return False
     except (KeyError, TypeError, ValueError, OverflowError, re.error) as error:
         if job is None:
             raise
@@ -1210,8 +1212,9 @@ def main(playlist_cache=None, job=None, debug=False):
             type(error).__name__,
             redact_sensitive(str(error)),
         )
-        return
+        return False
     logger.info('Waiting...')
+    return True
 
 
 if __name__ == '__main__':
@@ -1225,10 +1228,14 @@ if __name__ == '__main__':
             '<logs-path> on the host. See the wiki Upgrading guide for details.'
         )
     logger.info('Initial run')
+    scan = main
+    if sys.platform.startswith('linux'):
+        state = SchedulerState()
+        scan = partial(state.run, main)
     with closing(PlaylistCache()) as playlist_cache:
-        main(playlist_cache, debug=args.debug)
+        scan(playlist_cache, debug=args.debug)
         job = schedule.every(int(SCANINTERVAL)).minutes
-        job.do(main, playlist_cache, job=job, debug=args.debug)
+        job.do(scan, playlist_cache, job=job, debug=args.debug)
         while True:
             schedule.run_pending()
             time.sleep(1)

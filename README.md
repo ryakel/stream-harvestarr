@@ -140,12 +140,20 @@ services:
       - /path/to/sonarrmedia:/sonarr_root
       - /path/to/logs:/logs
     healthcheck:
-      test: curl --fail https://youtube.com || exit 1
+      test: ["CMD", "python", "/app/scheduler_health.py"]
       interval: 5s
       retries: 5
       start_period: 20s
       timeout: 10s
 ```
+
+The Linux scheduler check uses the running process and its scan state.
+It reports active scans as healthy and marks a skipped scan due to a
+configuration or Sonarr request error as degraded until the next
+successful scan. Add `--idle` when checking before maintenance. An idle
+result can change at the next scheduled scan, so coordinate the pause
+before replacing the container. The state includes the last completed
+scan timestamp and does not call external services.
 
 ### Docker volumes
 
