@@ -1,5 +1,6 @@
 import argparse
 import collections
+import json
 import logging
 import math
 import os
@@ -18,7 +19,7 @@ import yaml
 import yt_dlp
 from pathutils import DEFAULT_ROOT_FOLDER, normalize_root_folder
 from playlists import PlaylistCache, entry_url, is_single_video, video_search_url
-from scheduler_health import SchedulerState
+from scheduler_health import ScanEvidence, SchedulerState
 from utils import (
     YoutubeDLLogger,
     checkconfig,
@@ -36,6 +37,8 @@ def parse_args(argv=None):
     """Parse command-line options when the executable entry point runs."""
     parser = argparse.ArgumentParser(description='Run Stream Harvestarr scans.')
     parser.add_argument('--debug', action='store_true', help='Enable debug logging')
+    parser.add_argument('--check-dependencies', action='store_true',
+                        help='Read Sonarr naming, matches and episodes without starting a scan')
     return parser.parse_args(argv)
 
 # Configure logging without inspecting the importing process's arguments.
@@ -445,7 +448,9 @@ class StreamHarvester:
             episode_format = naming.get('standardEpisodeFormat') or ''
             self.season_padding = self.parse_number_format(season_folder_format, 'season')
             self.episode_padding = self.parse_number_format(episode_format, 'episode')
+            self.sonarr_naming_ready = True
         except Exception:
+            self.sonarr_naming_ready = False
             logger.warning('Could not retrieve Sonarr naming config, defaulting to no padding')
             self.season_padding = 0
             self.episode_padding = 0
@@ -774,6 +779,8 @@ class StreamHarvester:
     def start_scan(self, series=None):
         """Prepare the playlist cache for the current series set."""
         self.video_403_count = 0
+        self.download_failures = 0
+        self.rescan_failures = 0
         playlists = None if series is None else {item['url'] for item in series}
         self.playlist_cache.begin_scan(playlists)
 
@@ -1104,6 +1111,7 @@ class StreamHarvester:
         try:
             url = self.find_episode(series, episode)
         except Exception as error:
+            self.download_failures = getattr(self, 'download_failures', 0) + 1
             return self.handle_download_error(error, episode_number)
         if url is None:
             logger.info('    %s: Missing - %s:', episode_number, episode['title'])
@@ -1114,10 +1122,12 @@ class StreamHarvester:
         try:
             self.download_video(url, options, episode['title'])
         except Exception as error:
+            self.download_failures = getattr(self, 'download_failures', 0) + 1
             return self.handle_download_error(error, episode_number)
         try:
             self.rescanseries(series['id'])
         except Exception as error:
+            self.rescan_failures = getattr(self, 'rescan_failures', 0) + 1
             logger.warning(
                 '      Sonarr rescan failed after download: %s',
                 redact_sensitive(str(error)),
@@ -1166,7 +1176,7 @@ class StreamHarvester:
         return interval
 
 
-def main(playlist_cache=None, job=None, debug=False):
+def main(playlist_cache=None, job=None, debug=False, evidence=None, require_sonarr_naming=False):
     """Run one scan of the configured series."""
     try:
         client = StreamHarvester(playlist_cache, debug=debug)
@@ -1188,13 +1198,26 @@ def main(playlist_cache=None, job=None, debug=False):
         return False
     if job is not None:
         job.interval = int(SCANINTERVAL)
+    if evidence is not None:
+        evidence.interval_seconds = int(SCANINTERVAL) * 60
     try:
         series = client.filterseries()
+        if evidence is not None:
+            evidence.matched_series = len(series)
+        if require_sonarr_naming and not client.sonarr_naming_ready:
+            logger.warning('Sonarr naming check failed; holding downloads')
+            return False
         client.start_scan(series)
         try:
             episodes = client.getseriesepisodes(series)
+            if evidence is not None:
+                evidence.sonarr_verified = client.sonarr_naming_ready
+                evidence.wanted_episodes = len(episodes)
             client.download(series, episodes)
         finally:
+            if evidence is not None:
+                evidence.download_failures = client.download_failures
+                evidence.rescan_failures = client.rescan_failures
             client.playlist_cache.end_scan()
     except requests.RequestException as error:
         if job is None:
@@ -1217,8 +1240,31 @@ def main(playlist_cache=None, job=None, debug=False):
     return True
 
 
+def check_dependencies(playlist_cache, debug):
+    evidence = ScanEvidence()
+    try:
+        client = StreamHarvester(playlist_cache, debug=debug)
+        evidence.interval_seconds = client.scan_interval * 60
+        series = client.filterseries()
+        evidence.matched_series = len(series)
+        evidence.wanted_episodes = len(client.getseriesepisodes(series))
+        evidence.sonarr_verified = client.sonarr_naming_ready
+    except (Exception, SystemExit):
+        logger.warning('Read-only Sonarr check failed')
+    print(json.dumps({
+        'sonarr_verified': evidence.sonarr_verified,
+        'matched_series': evidence.matched_series,
+        'wanted_episodes': evidence.wanted_episodes,
+        'interval_seconds': evidence.interval_seconds,
+    }))
+    return int(not evidence.sonarr_verified)
+
+
 if __name__ == '__main__':
     args = parse_args()
+    if args.check_dependencies:
+        with closing(PlaylistCache()) as probe_cache:
+            raise SystemExit(check_dependencies(probe_cache, args.debug))
     if os.geteuid() == 0:
         logger.warning(
             'Container is running as root (uid 0). A future release will '
@@ -1230,7 +1276,7 @@ if __name__ == '__main__':
     logger.info('Initial run')
     scan = main
     if sys.platform.startswith('linux'):
-        state = SchedulerState()
+        state = SchedulerState(lock_path=os.environ.get('STREAM_HARVESTARR_SCAN_LOCK'))
         scan = partial(state.run, main)
     with closing(PlaylistCache()) as playlist_cache:
         scan(playlist_cache, debug=args.debug)

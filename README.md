@@ -147,13 +147,27 @@ services:
       timeout: 10s
 ```
 
-The Linux scheduler check uses the running process and its scan state.
-It reports active scans as healthy and marks a skipped scan due to a
-configuration or Sonarr request error as degraded until the next
-successful scan. Add `--idle` when checking before maintenance. An idle
-result can change at the next scheduled scan, so coordinate the pause
-before replacing the container. The state includes the last completed
-scan timestamp and does not call external services.
+The Linux scheduler check validates the running process and last successful
+scan. It reports the start and finish, Sonarr verification, matched sources,
+wanted episodes, and detected download and Sonarr rescan failures. A checked
+idle scan with no wanted episodes is healthy. Configure `--grace-seconds` to
+allow extra time after the scan interval and use `--min-matches` for a library
+that expects a minimum number of matches. Use `--idle` when the active scan
+state matters. The status read itself does not call Sonarr.
+
+For deployment coordination, set `STREAM_HARVESTARR_SCAN_LOCK` to an absolute
+path to an existing local regular lock file. Bind that same host file into the
+worker and give the worker permission to open it. Keep the file and its parent
+under deployment control, and keep the same inode across every deployment.
+Startup and routine scans wait for an exclusive lock before reading scan
+configuration or writing scan evidence or media. A coordinator can hold that
+same exclusive lock across replacement of the worker. If a scan already
+holds it, wait until the scan finishes. While the worker waits, run
+`python /app/stream_harvestarr.py --check-dependencies` inside the candidate
+container to check the Sonarr naming, matching and episode reads. This command
+limits Sonarr activity to those reads and reports counts. Compare the result
+with the reviewed library before releasing the lock. Wait for scan
+health after releasing it, since that check needs a completed pass.
 
 ### Docker volumes
 
