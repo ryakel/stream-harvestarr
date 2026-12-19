@@ -140,12 +140,54 @@ services:
       - /path/to/sonarrmedia:/sonarr_root
       - /path/to/logs:/logs
     healthcheck:
-      test: curl --fail https://youtube.com || exit 1
+      test: ["CMD", "python", "/app/scheduler_health.py"]
       interval: 5s
       retries: 5
       start_period: 20s
       timeout: 10s
 ```
+
+The Linux scheduler check validates the running process and last successful
+scan. It reports the start and finish, Sonarr verification, matched sources,
+wanted episodes, and detected download and Sonarr rescan failures. A checked
+idle scan with no wanted episodes is healthy. Configure `--grace-seconds` to
+allow extra time after the scan interval and use `--min-matches` for a library
+that expects a minimum number of matches. Use `--idle` when the active scan
+state matters. The status read itself does not call Sonarr.
+
+For deployment coordination, set `STREAM_HARVESTARR_SCAN_LOCK` to an absolute
+path to an existing local regular lock file. Bind that same host file into the
+worker and give the worker permission to open it. Keep the file and its parent
+under deployment control, and keep the same inode across every deployment.
+Startup and routine scans wait for an exclusive lock before reading scan
+configuration or writing scan evidence or media. A coordinator can hold that
+same exclusive lock across replacement of the worker. If a scan already
+holds it, wait until the scan finishes. While the worker waits, run
+`python /app/stream_harvestarr.py --check-dependencies` inside the candidate
+container to check the Sonarr naming, matching and episode reads. This command
+limits Sonarr activity to those reads and reports counts. Compare the result
+with the reviewed library before releasing the lock. Wait for scan
+health after releasing it, since that check needs a completed pass.
+
+For a managed instance with one enrolled Sonarr series, configure
+`STREAM_HARVESTARR_MANAGED_SCOPE` with a JSON object that contains
+`series_id` and `series_path_sha256`. The ID is the numeric Sonarr
+record ID. The digest is SHA-256 over the exact UTF-8 series path,
+without a trailing newline. Keep the approved volume mapping and
+the `/sonarr_root` prefix. For example, construct the setting from
+reviewed values in a shell.
+
+```sh
+path_digest="$(printf '%s' "$REVIEWED_SONARR_PATH" | sha256sum | cut -d ' ' -f 1)"
+export STREAM_HARVESTARR_MANAGED_SCOPE="$(printf '{"series_id":%s,"series_path_sha256":"%s"}' \
+  "$REVIEWED_SONARR_ID" "$path_digest")"
+```
+
+Every managed scan validates the single monitored catalog match before
+fetching episodes or starting download work. A missing, duplicate or
+changed identity leaves readiness degraded. The dependency probe and
+scheduler receipt expose `managed_scope_verified` for the managed
+worker. Keep the scope setting absent for the usual multi-series mode.
 
 ### Docker volumes
 
