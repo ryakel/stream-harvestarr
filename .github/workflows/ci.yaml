@@ -11,6 +11,9 @@ on:
     # in on a code change.
     - cron: '0 9 * * 1'
 
+# This workflow builds untrusted changes. Disable Actions cache reads and writes.
+cache-mode: none
+
 permissions:
   contents: read
 
@@ -32,9 +35,13 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
 
       - name: Build all platforms (no push)
         # Build flags must mirror main.yaml / cron.yaml so this job is a
@@ -68,6 +75,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
 
       - name: Build image (linux/amd64, load locally)
         uses: docker/build-push-action@v7
@@ -193,7 +202,6 @@ jobs:
         with:
           # Mirror the Dockerfile base (python:3.14-alpine).
           python-version: '3.14'
-          cache: 'pip'
 
       - name: Install dependencies
         # pytest stays out of requirements.txt -- that file feeds the runtime
@@ -232,7 +240,6 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-          cache: 'pip'
 
       - name: Install pip-audit
         run: |
