@@ -224,7 +224,9 @@ def warn_unknown_keys(entries, known, kind):
             if unknown_regex:
                 logger.warning(
                     '{} "{}" has unrecognised regex key(s): {} - these are ignored. '
-                    'Valid keys: sonarr, site'.format(kind, name, ', '.join(unknown_regex))
+                    'Valid keys: {}'.format(
+                        kind, name, ', '.join(unknown_regex), ', '.join(sorted(KNOWN_REGEX_KEYS))
+                    )
                 )
 
 
@@ -263,12 +265,35 @@ def compile_require(pattern, series_title):
     """
     if pattern is None:
         return None
+    # A bytes pattern compiles but cannot be matched against text titles.
+    if not isinstance(pattern, str):
+        raise ValueError(f'Series "{series_title}" has a non-string regex.require pattern')
     try:
         return re.compile(pattern, re.IGNORECASE)
-    except re.error as e:
+    except (re.error, TypeError) as e:
         raise ValueError(
             f'Series "{series_title}" has an invalid regex.require pattern: {e}'
         ) from e
+
+
+def regex_pair(block, name, series_title):
+    """Return a regex.<name> block's (match, replace) pair.
+
+    ``replace`` is optional and documented as such: leaving it out means
+    "delete what matched". ``match`` is required. A malformed block raises
+    ValueError so filterseries() skips this one series instead of a KeyError
+    escaping and taking the whole scan down with it.
+    """
+    if not isinstance(block, dict) or not isinstance(block.get('match'), str):
+        raise ValueError(
+            f'Series "{series_title}" has a regex.{name} block without a match pattern'
+        )
+    replace = block.get('replace')
+    if replace is None:
+        replace = ''
+    if not isinstance(replace, str):
+        raise ValueError(f'Series "{series_title}" has a non-string regex.{name} replacement')
+    return block['match'], replace
 
 
 def validate_regex_replacement(match, replacement, series_title):
@@ -669,29 +694,32 @@ class StreamHarvester:
                     if 'regex' in wnt:
                         try:
                             regex = wnt['regex']
-                            if 'sonarr' in regex:
-                                validate_regex_replacement(
-                                    regex['sonarr']['match'],
-                                    regex['sonarr']['replace'],
-                                    ser['title'],
+                            if not isinstance(regex, dict):
+                                raise ValueError(
+                                    f'Series "{ser["title"]}" has a regex setting that is '
+                                    'not a mapping'
                                 )
-                                ser['sonarr_regex_match'] = regex['sonarr']['match']
-                                ser['sonarr_regex_replace'] = regex['sonarr']['replace']
+                            if 'sonarr' in regex:
+                                match, replace = regex_pair(regex['sonarr'], 'sonarr', ser['title'])
+                                validate_regex_replacement(match, replace, ser['title'])
+                                ser['sonarr_regex_match'] = match
+                                ser['sonarr_regex_replace'] = replace
                             if 'site' in regex:
-                                ser['site_regex_match'] = regex['site']['match']
-                                ser['site_regex_replace'] = regex['site']['replace']
+                                match, replace = regex_pair(regex['site'], 'site', ser['title'])
+                                ser['site_regex_match'] = match
+                                ser['site_regex_replace'] = replace
                                 # Compile once per series, not once per episode:
                                 # an invalid pattern should warn a single time.
                                 ser['site_regex'] = compile_site_regex(
-                                    regex['site']['match'],
-                                    regex['site'].get('replace'),
+                                    match,
+                                    replace,
                                     ser['title'],
                                 )
                             if 'require' in regex:
                                 ser['site_require'] = compile_require(
                                     regex['require'], ser['title']
                                 )
-                        except ValueError as error:
+                        except (ValueError, OverflowError, RecursionError) as error:
                             logger.error(
                                 'Skipping series "%s" because its regex configuration is '
                                 'invalid: %s',
