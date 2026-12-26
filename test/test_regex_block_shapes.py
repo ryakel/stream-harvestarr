@@ -92,6 +92,21 @@ class RegexBlockShapeTests(unittest.TestCase):
                 self.assertEqual([series['title'] for series in matched], ['Other'])
                 self.assertIn('Skipping series "Show"', '\n'.join(logs.output))
 
+    def test_mixed_unknown_keys_do_not_interrupt_later_warnings(self):
+        # BaseLoader returns strings for scalar keys, but direct mappings may not.
+        for bad in ({1: 'unused'}, {1: 'unused', 'sight': {}}):
+            for entry in (bad, {'regex': bad}):
+                with self.subTest(entry=entry), self.assertLogs('stream_harvestarr', level='WARNING') as logs:
+                    app.warn_unknown_keys(
+                        [entry, {'title': 'Other', 'typo': True}], app.KNOWN_SERIES_KEYS, 'Series'
+                    )
+                    self.assertEqual(len(logs.output), 2)
+                    self.assertIn('<non-string>', logs.output[0])
+                    self.assertNotIn('unused', logs.output[0])
+                    if 'sight' in bad:
+                        self.assertIn('sight', logs.output[0])
+                    self.assertIn('typo', logs.output[1])
+
     def test_unknown_regex_key_warning_lists_require(self):
         with self.assertLogs('stream_harvestarr', level='WARNING') as logs:
             app.warn_unknown_keys(

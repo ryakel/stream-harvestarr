@@ -206,13 +206,18 @@ KNOWN_SERVICE_KEYS = INHERITABLE_KEYS | frozenset(('title', 'url'))
 KNOWN_REGEX_KEYS = frozenset(('sonarr', 'site', 'require'))
 
 
+def _unknown_key_names(mapping, known):
+    """Format only key names. Never sort mixed types or expose non-string values."""
+    return sorted(key if isinstance(key, str) else '<non-string>' for key in mapping if key not in known)
+
+
 def warn_unknown_keys(entries, known, kind):
     """Log config keys that nothing reads, so typos don't fail silently."""
     for entry in entries or []:
         if not isinstance(entry, dict):
             continue
         name = entry.get('title', '?')
-        unknown = sorted(set(entry) - known)
+        unknown = _unknown_key_names(entry, known)
         if unknown:
             logger.warning(
                 '{} "{}" has unrecognised config key(s): {} - these are ignored. '
@@ -220,7 +225,7 @@ def warn_unknown_keys(entries, known, kind):
             )
         regex = entry.get('regex')
         if isinstance(regex, dict):
-            unknown_regex = sorted(set(regex) - KNOWN_REGEX_KEYS)
+            unknown_regex = _unknown_key_names(regex, KNOWN_REGEX_KEYS)
             if unknown_regex:
                 logger.warning(
                     '{} "{}" has unrecognised regex key(s): {} - these are ignored. '
