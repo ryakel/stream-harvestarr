@@ -128,6 +128,43 @@ jobs:
           echo "YouTube extraction smoke test failed after 3 attempts." >&2
           exit 1
 
+  smoke-arm64:
+    if: github.event_name == 'pull_request'
+    name: Smoke Test (linux/arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build and check the native ARM64 runtime without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git archive HEAD Dockerfile requirements.txt app |
+            docker buildx build --load --platform linux/arm64 -t stream-harvestarr:arm-smoke -
+          docker run --rm -i --network none --platform linux/arm64 --user 911:1000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint sh stream-harvestarr:arm-smoke -eu <<'SMOKE'
+          test "$(uname -m)" = aarch64
+          node --version
+          deno --version
+          ffmpeg -version >/dev/null
+          python -m pip check
+          python - <<'PYTHON'
+          import Levenshtein, yaml, yt_dlp, yt_dlp_ejs
+          if Levenshtein.distance("kitten", "sitting") != 3:
+              raise SystemExit("unexpected distance")
+          if yaml.safe_load("enabled: true") != {"enabled": True}:
+              raise SystemExit("unexpected YAML result")
+          print(yt_dlp.version.__version__)
+          PYTHON
+          SMOKE
+
   unit-tests:
     # Tests import app/ directly, so no container is needed. Deliberately no
     # `needs: build-multiarch` -- this is independent signal that reports in
