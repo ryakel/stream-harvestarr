@@ -82,6 +82,7 @@ class RegexBlockShapeTests(unittest.TestCase):
             {'site': {'match': 'a', 'replace': 5}},
             {'sonarr': {'match': 'a', 'replace': 5}},
             {'require': {'not': 'a string'}},
+            {'require': b'episode'},
             'not a mapping',
         ):
             with self.subTest(regex=regex):

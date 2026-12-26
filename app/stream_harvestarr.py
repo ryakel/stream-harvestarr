@@ -265,6 +265,9 @@ def compile_require(pattern, series_title):
     """
     if pattern is None:
         return None
+    # A bytes pattern compiles but cannot be matched against text titles.
+    if not isinstance(pattern, str):
+        raise ValueError(f'Series "{series_title}" has a non-string regex.require pattern')
     try:
         return re.compile(pattern, re.IGNORECASE)
     except (re.error, TypeError) as e:
