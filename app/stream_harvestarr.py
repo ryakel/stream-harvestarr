@@ -716,7 +716,7 @@ class StreamHarvester:
                                 ser['site_require'] = compile_require(
                                     regex['require'], ser['title']
                                 )
-                        except ValueError as error:
+                        except (ValueError, OverflowError) as error:
                             logger.error(
                                 'Skipping series "%s" because its regex configuration is '
                                 'invalid: %s',

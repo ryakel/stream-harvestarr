@@ -34,6 +34,18 @@ class RegexBlockShapeTests(unittest.TestCase):
             {'id': 2, 'title': 'Other', 'path': '/tv/Other', 'monitored': True},
         ])
 
+    def test_oversized_repeat_skips_only_its_series(self):
+        for key in ("require", "site", "sonarr"):
+            with self.subTest(key=key):
+                pattern = "a{4294967296}"
+                self.client.series[0]["regex"] = {
+                    key: pattern if key == "require" else {"match": pattern}
+                }
+                with self.assertLogs("stream_harvestarr", level="ERROR") as logs:
+                    matched = self.client.filterseries()
+                self.assertEqual([s["title"] for s in matched], ["Other"])
+                self.assertIn('Skipping series "Show"', '\n'.join(logs.output))
+
     def test_site_replace_is_optional(self):
         self.client.series[0]['regex'] = {'site': {'match': r'\s*\|.*$'}}
         show = self.client.filterseries()[0]
