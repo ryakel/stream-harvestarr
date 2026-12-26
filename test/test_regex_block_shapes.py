@@ -79,6 +79,8 @@ class RegexBlockShapeTests(unittest.TestCase):
             {'site': {'replace': ''}},
             {'sonarr': {'replace': ''}},
             {'site': 'not a mapping'},
+            {'site': {'match': 'a', 'replace': 5}},
+            {'sonarr': {'match': 'a', 'replace': 5}},
             {'require': {'not': 'a string'}},
             'not a mapping',
         ):
