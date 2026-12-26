@@ -16,6 +16,11 @@ on:
     - cron: '15 06 * * 4'  # Thu 06:15 UTC (24h after cron-build-rc.yaml)
   workflow_dispatch:
 
+# Serialize scheduled and manual promotions without interrupting either copy.
+concurrency:
+  group: stream-harvestarr-promote-latest
+  cancel-in-progress: false
+
 permissions:
   contents: read
   packages: write        # GHCR push
@@ -159,10 +164,19 @@ jobs:
         run: |
           set -euo pipefail
           SRC="ghcr.io/ryakel/stream-harvestarr@${DIGEST}"
-          echo "Copying ${SRC} -> ghcr.io/ryakel/stream-harvestarr:latest"
-          regctl image copy "${SRC}" "ghcr.io/ryakel/stream-harvestarr:latest"
-          echo "Copying ${SRC} -> docker.io/${DOCKER_USERNAME}/stream-harvestarr:latest"
-          regctl image copy "${SRC}" "docker.io/${DOCKER_USERNAME}/stream-harvestarr:latest"
+          # The guard uses GHCR latest. Update it last so a failed mirror
+          # copy leaves this digest eligible for another guarded run.
+          copy_and_verify() {
+            local target="$1" actual
+            echo "Copying ${SRC} -> ${target}"
+            regctl image copy "${SRC}" "${target}"
+            if ! actual="$(regctl image digest "${target}")" || [[ "$actual" != "$DIGEST" ]]; then
+              echo "::error::Cannot verify ${target}. Check both registries before retrying." >&2
+              exit 1
+            fi
+          }
+          copy_and_verify "docker.io/${DOCKER_USERNAME}/stream-harvestarr:latest"
+          copy_and_verify "ghcr.io/ryakel/stream-harvestarr:latest"
 
       - name: Refresh Docker Hub description
         uses: peter-evans/dockerhub-description@v5
