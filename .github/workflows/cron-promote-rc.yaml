@@ -71,6 +71,10 @@ jobs:
             echo "::error::no :rc tag found at ${REPO} -- did Wednesday's build run?"
             exit 1
           fi
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid :rc digest." >&2
+            exit 1
+          fi
           echo "Resolved ${REPO}:rc -> ${DIGEST}"
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
@@ -84,18 +88,69 @@ jobs:
           REPO: ghcr.io/ryakel/stream-harvestarr
           RC_DIGEST: ${{ steps.digest.outputs.digest }}
         run: |
-          set -euo pipefail
-          if ! LATEST_DIGEST=$(regctl image digest "${REPO}:latest" 2>/dev/null); then
-            echo "::notice::no :latest yet -- first promotion, nothing to compare."
-            exit 0
-          fi
-          if [ "${RC_DIGEST}" = "${LATEST_DIGEST}" ]; then
-            echo "::error:::rc and :latest are already the same digest (${RC_DIGEST})." >&2
-            echo "::error::Nothing new to promote. Wednesday's RC build likely failed --" >&2
-            echo "::error::re-run it, confirm :rc moved, then re-run this workflow." >&2
-            exit 1
-          fi
-          echo ":rc (${RC_DIGEST}) differs from :latest (${LATEST_DIGEST}) -- promoting."
+          # GET includes the registry's structured error. HEAD alone cannot
+          # distinguish a missing tag from missing access or a proxy error.
+          python3 - <<'PYTHON'
+          import hashlib, json, os, re, subprocess, sys
+
+          def refuse(reason):
+              sys.exit("::error::" + reason)
+
+          def unique(fields):
+              if len(dict(fields)) != len(fields):
+                  refuse("Ambiguous registry JSON.")
+              return dict(fields)
+
+          def read_json(raw):
+              try:
+                  return json.loads(raw, object_pairs_hook=unique,
+                                    parse_constant=lambda _: refuse("Invalid registry JSON."))
+              except ValueError:
+                  refuse("Malformed registry response.")
+
+          rc = os.environ["RC_DIGEST"]
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", rc):
+              refuse("Invalid RC digest.")
+          ref = os.environ["REPO"] + ":latest"
+          result = subprocess.run(["regctl", "manifest", "get", ref, "--format", "raw-body"],
+                                  capture_output=True, timeout=60)
+          if result.returncode:
+              # Exact v0.12.0 diagnostic. A format change must fail closed.
+              prefix = f"failed to get manifest {ref}: request failed: not found [http 404]: ".encode()
+              if result.returncode != 1 or result.stdout or not result.stderr.startswith(prefix):
+                  refuse("Cannot determine :latest. Check registry access and availability.")
+              body = read_json(result.stderr[len(prefix):])
+              errors = body["errors"] if isinstance(body, dict) and set(body) == {"errors"} else None
+              if not (isinstance(errors, list) and len(errors) == 1 and
+                      isinstance(errors[0], dict) and errors[0].get("code") == "MANIFEST_UNKNOWN" and
+                      isinstance(errors[0].get("message"), str) and errors[0]["message"].strip() and
+                      set(errors[0]) <= {"code", "message", "detail"}):
+                  refuse("Registry did not confirm a missing manifest.")
+              print("::notice::Registry confirmed :latest is absent.")
+              sys.exit(0)
+
+          def descriptor(m):
+              return (isinstance(m, dict) and isinstance(m.get("digest"), str) and
+                      re.fullmatch(r"sha256:[0-9a-f]{64}", m["digest"]) and
+                      type(m.get("size")) is int and m["size"] > 0 and
+                      m.get("mediaType") in ("application/vnd.oci.image.manifest.v1+json",
+                                             "application/vnd.docker.distribution.manifest.v2+json"))
+
+          manifest = read_json(result.stdout)
+          if not (isinstance(manifest, dict) and manifest.get("schemaVersion") == 2 and
+                  manifest.get("mediaType") in ("application/vnd.oci.image.index.v1+json",
+                                                "application/vnd.docker.distribution.manifest.list.v2+json") and
+                  isinstance(manifest.get("manifests"), list) and manifest["manifests"] and
+                  all(descriptor(m) for m in manifest["manifests"])):
+              refuse("Invalid :latest multi-platform manifest.")
+          latest = "sha256:" + hashlib.sha256(result.stdout).hexdigest()
+          check = subprocess.run(["regctl", "image", "digest", ref], capture_output=True, timeout=60)
+          if check.returncode or check.stdout.strip() != latest.encode():
+              refuse("Cannot confirm :latest digest. Retry after checking the registry.")
+          if rc == latest:
+              refuse(":rc already matches :latest. Check Wednesday's build.")
+          print(f":rc ({rc}) differs from :latest ({latest}) -- promoting.")
+          PYTHON
 
       - name: Promote :rc to :latest (GHCR + Docker Hub)
         env:
