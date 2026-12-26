@@ -9,7 +9,7 @@ series. A malformed block must cost only its own series.
 import os
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 APP_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'app'))
 sys.path.insert(0, APP_DIR)
@@ -43,6 +43,19 @@ class RegexBlockShapeTests(unittest.TestCase):
                 }
                 with self.assertLogs("stream_harvestarr", level="ERROR") as logs:
                     matched = self.client.filterseries()
+                self.assertEqual([s["title"] for s in matched], ["Other"])
+                self.assertIn('Skipping series "Show"', '\n'.join(logs.output))
+
+    def test_compiler_recursion_limit_skips_only_its_series(self):
+        for key in ("require", "site", "sonarr"):
+            with self.subTest(key=key):
+                self.client.series[0]["regex"] = {
+                    key: "episode" if key == "require" else {"match": "episode"}
+                }
+                # Simulate the compiler limit without relying on the host's stack depth.
+                with self.assertLogs("stream_harvestarr", level="ERROR") as logs:
+                    with patch.object(app.re, "compile", side_effect=RecursionError):
+                        matched = self.client.filterseries()
                 self.assertEqual([s["title"] for s in matched], ["Other"])
                 self.assertIn('Skipping series "Show"', '\n'.join(logs.output))
 
