@@ -215,7 +215,9 @@ jobs:
           password: ${{ secrets.DOCKER_TOKEN }}
 
       - name: Install regctl
-        uses: regclient/actions/regctl-installer@main
+        uses: regclient/actions/regctl-installer@dd58ad94f76adb73d8ac1bf75ed25f01545d5b32 # v0.2.0
+        with:
+          release: v0.12.0
 
       - name: Copy manifest GHCR -> Docker Hub
         env:
