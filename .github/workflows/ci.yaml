@@ -11,6 +11,9 @@ on:
     # in on a code change.
     - cron: '0 9 * * 1'
 
+# This workflow builds untrusted changes. Disable Actions cache reads and writes.
+cache-mode: none
+
 permissions:
   contents: read
 
@@ -26,13 +29,19 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
 
       - name: Build all platforms (no push)
         # Build flags must mirror main.yaml / cron.yaml so this job is a
@@ -60,10 +69,14 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
 
       - name: Build image (linux/amd64, load locally)
         uses: docker/build-push-action@v7
@@ -128,6 +141,43 @@ jobs:
           echo "YouTube extraction smoke test failed after 3 attempts." >&2
           exit 1
 
+  smoke-arm64:
+    if: github.event_name == 'pull_request'
+    name: Smoke Test (linux/arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build and check the native ARM64 runtime without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git archive HEAD Dockerfile requirements.txt app |
+            docker buildx build --load --platform linux/arm64 -t stream-harvestarr:arm-smoke -
+          docker run --rm -i --network none --platform linux/arm64 --user 911:1000 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint sh stream-harvestarr:arm-smoke -eu <<'SMOKE'
+          test "$(uname -m)" = aarch64
+          node --version
+          deno --version
+          ffmpeg -version >/dev/null
+          python -m pip check
+          python - <<'PYTHON'
+          import Levenshtein, yaml, yt_dlp, yt_dlp_ejs
+          if Levenshtein.distance("kitten", "sitting") != 3:
+              raise SystemExit("unexpected distance")
+          if yaml.safe_load("enabled: true") != {"enabled": True}:
+              raise SystemExit("unexpected YAML result")
+          print(yt_dlp.version.__version__)
+          PYTHON
+          SMOKE
+
   unit-tests:
     # Tests import app/ directly, so no container is needed. Deliberately no
     # `needs: build-multiarch` -- this is independent signal that reports in
@@ -143,14 +193,15 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           # Mirror the Dockerfile base (python:3.14-alpine).
           python-version: '3.14'
-          cache: 'pip'
 
       - name: Install dependencies
         # pytest stays out of requirements.txt -- that file feeds the runtime
@@ -181,13 +232,14 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-          cache: 'pip'
 
       - name: Install pip-audit
         run: |
